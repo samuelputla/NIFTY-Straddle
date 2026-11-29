@@ -16,7 +16,7 @@ INDEX = 'NSE:NIFTY50-INDEX'
 ENTRY_TAB = 'Option Entry Snapshots'
 HIGH_TAB = 'Option Premium Highs'
 ENTRY_HEADERS = ['Event ID','Date','Family','Expiry Choice','Expiry','SL %','Cycle','Side','Symbol','Entry Time','Entry Premium','Stop Price','Snapshot Requested At','Snapshot Received At','Snapshot Delay Seconds','Snapshot Timing','Delta','Gamma','Theta','Vega','IV','Contract OI','Chain CE OI Total','Chain PE OI Total','OI Scope','Best Bid','Best Ask','Spread','Bid Levels JSON','Ask Levels JSON','Previous Session','Previous NIFTY High','Previous NIFTY Low','Previous NIFTY Close','NIFTY Opening','Context Retrieved At','Data Status']
-HIGH_HEADERS = ['Event ID','Date','Family','Expiry Choice','Expiry','SL %','Cycle','Side','Symbol','Entry Time','Stop Price','Exit Time','Recorded Exit Reason','Window Start','Window End','Observed High','Observed High At','Observed Samples','Max Observed Gap Seconds','Minute Candle High','High Candle Start','Minutes Available','Expected Minutes','Window Coverage','Full Window High','Full Window High At Or Above Stop','Observed Crossing While Leg Open','Interpretation','Entry Premium','Holding Window Candle High','Holding Window High At Or Above Stop','Paper SL Loss INR','Holding Window Evidence']
+HIGH_HEADERS = ['Event ID','Date','Family','Expiry Choice','Expiry','SL %','Cycle','Side','Symbol','Entry Time','Stop Price','Exit Time','Recorded Exit Reason','Window Start','Window End','Observed High','Observed High At','Observed Samples','Max Observed Gap Seconds','Minute Candle High','High Candle Start','Minutes Available','Expected Minutes','Window Coverage','Full Window High','Full Window High At Or Above Stop','Observed Crossing While Leg Open','Interpretation','Entry Premium','Holding Window Candle High','Holding Window High At Or Above Stop','Paper SL Loss INR','Holding Window Evidence','Observed Low','Observed Low At','Minute Candle Low','Low Candle Start','Full Window Low','Full Window Low At','Low Coverage']
 
 def stamp(): return datetime.now(IST).isoformat()
 def num(x):
@@ -36,10 +36,12 @@ def candle_high(response, day):
         if any(num(v)=='' for v in row[:6]) or not 0<row[3]<=min(row[1],row[4])<=max(row[1],row[4])<=row[2]: continue
         if row[0] in bars and bars[row[0]]!=row[:6]: conflict=True
         bars[row[0]]=row[:6]
-    if not bars: return {'high':'','at':'','minutes':0,'coverage':'UNAVAILABLE'}
+    if not bars: return {'high':'','at':'','low':'','low_at':'','minutes':0,'coverage':'UNAVAILABLE'}
     best = max(bars.values(), key=lambda r:r[2])
+    lowest = min(bars.values(), key=lambda r:(r[3],r[0]))
     complete = len(bars)==330 and not conflict
     return {'high':best[2], 'at':datetime.fromtimestamp(best[0],IST).isoformat(),
+            'low':lowest[3], 'low_at':datetime.fromtimestamp(lowest[0],IST).isoformat(),
             'minutes':len(bars),'coverage':'COMPLETE MINUTE BARS' if complete else 'PARTIAL / CONFLICTING MINUTE BARS'}
 
 class Observer:
@@ -136,10 +138,11 @@ class Observer:
     def tick(self,symbol,price,at):
         if not self.enabled or num(price)=='' or price<=0 or at[:10]!=self.day or not '09:30:00'<=at[11:19]<'15:00:00':return
         with self.lock:
-            t=self.ticks.setdefault(symbol,dict(high=price,at=at,count=0,last='',gap=0))
+            t=self.ticks.setdefault(symbol,dict(high=price,at=at,low=price,low_at=at,count=0,last='',gap=0))
             if t['last']:
                 t['gap']=max(t['gap'],max(0,(datetime.fromisoformat(at)-datetime.fromisoformat(t['last'])).total_seconds()))
             if price>t['high']:t.update(high=price,at=at)
+            if price<t['low']:t.update(low=price,low_at=at)
             t['count']+=1;t['last']=at
             for e in self.entries.values():
                 if e['symbol']==symbol and e['entry_at']<=at and (not e['exit_at'] or at<=e['exit_at']) and price>=e['stop'] and not e['crossing']:e['crossing']=at
@@ -209,6 +212,8 @@ class Observer:
             entry_rows.append(base+[e['premium'],e['stop'],s.get('requested',''),s.get('received',''),delay,timing,*greek,iv,num(o.get('oi')),num(c.get('callOi')),num(c.get('putOi')),'API chain aggregates; requested strikecount=50; raw units; not whole-exchange totals',bid,ask,round(ask-bid,4) if bid!='' and ask!='' and ask>=bid else '',json.dumps(bids),json.dumps(asks),context.get('date',''),context.get('high',''),context.get('low',''),context.get('close',''),context.get('open',''),context.get('at',''),'; '.join(status)])
             t=ticks.get(e['symbol'],{});h=candles.get(e['symbol'],{})
             candidates=[x for x in (t.get('high',''),h.get('high','')) if x!=''];high=max(candidates) if candidates else ''
+            lows=[(value,at) for value,at in ((t.get('low',''),t.get('low_at','')),(h.get('low',''),h.get('low_at',''))) if num(value)!='' and value>0]
+            low,low_at=min(lows,key=lambda item:(item[0],item[1])) if lows else ('','')
             opened=datetime.fromisoformat(e['entry_at']).timestamp()
             closed=min(datetime.fromisoformat(e['exit_at']).timestamp() if e['exit_at'] else opened+86400,datetime.fromisoformat(self.day+'T15:00:00+05:30').timestamp())
             # Only complete minutes strictly within the holding interval can prove
@@ -218,6 +223,7 @@ class Observer:
             hit=bool(e['crossing']) or (holding_high!='' and holding_high>=e['stop'])
             evidence='SL HIT: premium >= stop, including jumps over stop' if hit else 'NO CROSSING OBSERVED; boundary minutes / missing feed may be unresolved'
             high_rows.append(base+[e['stop'],e['exit_at'],e['reason'],self.day+'T09:30:00+05:30',self.day+'T15:00:00+05:30',t.get('high',''),t.get('at',''),t.get('count',0),t.get('gap',''),h.get('high',''),h.get('at',''),h.get('minutes',0),330,h.get('coverage','LIVE SAMPLED; FULL WINDOW NOT VERIFIED'),high,high>=e['stop'] if high!='' else '',e['crossing'],'Full-window crossing may precede entry or follow exit. Holding-window crossing is separate; paper threshold fills are not executable fill proof.',e['premium'],holding_high,True if hit else '',round((e['premium']-e['stop'])*self.quantity,2) if hit else '',evidence])
+            high_rows[-1].extend([t.get('low',''),t.get('low_at',''),h.get('low',''),h.get('low_at',''),low,low_at,h.get('coverage','LIVE SAMPLED; FULL WINDOW NOT VERIFIED') if low!='' else 'UNAVAILABLE'])
         return entry_rows,high_rows
 
     def publish(self):
@@ -254,4 +260,3 @@ class Observer:
                 self._raw('history-'+symbol.replace(':','_')+'.json',r)
             except Exception as ex:self.candles[symbol]={'coverage':'UNAVAILABLE '+type(ex).__name__}
         self.publish()
-

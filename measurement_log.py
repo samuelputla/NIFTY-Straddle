@@ -36,6 +36,10 @@ class EvidenceWriter:
     ws=self.book.worksheet(title)
   rows=ws.get_all_values()
   if not any(any(str(v).strip() for v in row) for row in rows):ws.update(range_name='A1',values=[headers],value_input_option='RAW');rows=[headers]
+  if title=='Option Premium Highs' and len(rows[0])==33 and len(headers)==40 and rows[0]==headers[:33]:
+   # Append-only schema upgrade: preserve all original high/SL column offsets.
+   if ws.col_count<len(headers):ws.resize(cols=len(headers))
+   ws.update(range_name='A1',values=[headers],value_input_option='RAW');rows[0]=headers
   if rows[0]!=headers:raise RuntimeError('Unexpected measurement schema: '+title)
   return ws,rows
  def save(self,title,headers,rows,update=False):
@@ -50,5 +54,3 @@ class EvidenceWriter:
     else:new.append(row)
    if new:ws.append_rows(new,value_input_option='RAW')
    if updates:ws.batch_update(updates,value_input_option='RAW')
-
-

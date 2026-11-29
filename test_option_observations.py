@@ -107,4 +107,35 @@ class Observations(unittest.TestCase):
         r=candle_high({'s':'ok','candles':[bar,[start,10,25,5,10,1]]},DAY)
         self.assertIn('CONFLICTING',r['coverage'])
 
+    def test_low_continues_after_exit_and_excludes_930_boundary_outsiders(self):
+        self.register()
+        self.o.tick('CE',1,DAY+'T09:29:59+05:30')
+        self.o.exited('Time Based','Current Week',25,1,'CE',DAY+'T10:00:00+05:30','STOP')
+        self.o.tick('CE',40,DAY+'T14:59:59+05:30')
+        self.o.tick('CE',.05,DAY+'T15:00:00+05:30')
+        r=dict(zip(HIGH_HEADERS,self.o.rows()[1][0]))
+        self.assertEqual(r['Observed Low'],40)
+        self.assertEqual(r['Observed Low At'],DAY+'T14:59:59+05:30')
+        self.assertEqual(r['Full Window Low'],40)
+        self.assertIn('NOT VERIFIED',r['Low Coverage'])
+
+    def test_candle_lows_use_same_full_window_and_earliest_tie(self):
+        start=int(datetime.fromisoformat(AT).timestamp())
+        bars=[[start+i*60,10,20,5,10,1] for i in range(330)]
+        bars[100][3]=1;bars[101][3]=1
+        r=candle_high({'s':'ok','candles':list(reversed(bars))+[[start-60,10,20,.05,10,1],[start+330*60,10,20,.05,10,1]]},DAY)
+        self.assertEqual(r['low'],1)
+        self.assertEqual(r['low_at'],datetime.fromtimestamp(start+100*60,__import__('option_observations').IST).isoformat())
+        self.assertEqual(r['coverage'],'COMPLETE MINUTE BARS')
+
+    def test_full_window_low_uses_candle_minimum_and_keeps_old_columns(self):
+        self.register();self.o.tick('CE',40,DAY+'T12:00:00+05:30')
+        self.o.candles['CE']={'low':20,'low_at':DAY+'T14:00:00+05:30','coverage':'COMPLETE MINUTE BARS'}
+        r=dict(zip(HIGH_HEADERS,self.o.rows()[1][0]))
+        self.assertEqual(r['Full Window Low'],20)
+        self.assertEqual(r['Full Window Low At'],DAY+'T14:00:00+05:30')
+        self.assertEqual(r['Low Coverage'],'COMPLETE MINUTE BARS')
+        self.assertEqual(HIGH_HEADERS[24],'Full Window High')
+        self.assertEqual(HIGH_HEADERS[32],'Holding Window Evidence')
+
 if __name__=='__main__':unittest.main()
