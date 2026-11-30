@@ -1,0 +1,48 @@
+name: Recover FYERS candles for 30 November
+on:
+  push:
+    branches: [recovery/fyers-2026-11-30]
+    paths: [.github/workflows/fyers-recovery-20261130.yml]
+permissions:
+  contents: read
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch minute candles
+        env:
+          FYERS_ACCESS_TOKEN: ${{ secrets.FYERS_ACCESS_TOKEN }}
+          FYERS_CLIENT_ID: ${{ secrets.FYERS_CLIENT_ID }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, pathlib, urllib.parse, urllib.request
+          token = os.environ['FYERS_ACCESS_TOKEN'].strip()
+          if not token:
+              raise SystemExit('FYERS token unavailable')
+          client = os.environ['FYERS_CLIENT_ID'].strip() or 'M2DACFCYUO-100'
+          auth = token if token.startswith(client + ':') else client + ':' + token
+          ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+          bounds = [int(datetime.datetime(2026, 11, 30, h, m, tzinfo=ist).timestamp()) for h, m in [(9, 30), (15, 0)]]
+          results = {}
+          for contract in ('26D0125800CE', '26D0825800CE', '26D0825800PE'):
+              symbol = 'NSE:NIFTY' + contract
+              query = urllib.parse.urlencode(dict(symbol=symbol, resolution='1', date_format='0', range_from=bounds[0], range_to=bounds[1], cont_flag='0'))
+              request = urllib.request.Request('https://api-t1.fyers.in/data/history?' + query, headers={'Authorization': auth})
+              try:
+                  with urllib.request.urlopen(request, timeout=25) as response:
+                      payload = json.load(response)
+                  candles = payload.get('candles', [])
+                  results[symbol] = candles
+                  print(symbol, len(candles), payload.get('code', ''))
+              except Exception as error:
+                  print(symbol, type(error).__name__, getattr(error, 'code', ''))
+          pathlib.Path('fyers-candles.json').write_text(json.dumps(results))
+          if not any(results.values()):
+              raise SystemExit('FYERS returned no candles')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fyers-candles-20261130
+          path: fyers-candles.json
+          retention-days: 1
