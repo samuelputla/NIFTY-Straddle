@@ -10,12 +10,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4
       - name: Fetch minute candles
         env:
           FYERS_ACCESS_TOKEN: ${{ secrets.FYERS_ACCESS_TOKEN }}
           FYERS_CLIENT_ID: ${{ secrets.FYERS_CLIENT_ID }}
         run: |
-          python3 -m pip -q install fyers-apiv3
+          python3 -m pip -q install fyers-apiv3 'gspread>=6,<7'
           python3 - <<'PY'
           import datetime, json, os, pathlib, urllib.parse, urllib.request
           from fyers_apiv3 import fyersModel
@@ -49,3 +50,127 @@ jobs:
           name: fyers-candles-20261130
           path: fyers-candles.json
           retention-days: 1
+      - name: Backfill paper results and publish Multi Strike dashboard data
+        env:
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 - <<'PY'
+          import datetime as dt, json, os
+          import gspread
+          from multi_strike_publish import BOOK, build
+          from paper_option_charges import total_charges
+          
+          day = '2026-11-30'
+          ist = dt.timezone(dt.timedelta(hours=5, minutes=30))
+          start = int(dt.datetime(2026,11,30,9,30,tzinfo=ist).timestamp())
+          candles = json.load(open('fyers-candles.json'))
+          for series in candles.values():
+              assert [c[0] for c in series] == list(range(start,start+331*60,60))
+          assert len(candles) == 3
+          book = gspread.service_account_from_dict(json.loads(os.environ['GOOGLE_SERVICE_ACCOUNT_JSON'])).open_by_key(BOOK)
+          spec = [('Straddle Fixed Logs','AF',961,987),('Straddle Fixed Summary','CF',107,109),
+                  ('Short Strangle Logs','AB',1055,1135),('Option Entry Snapshots','S',2162,2377),
+                  ('Option Premium Highs','AN',2342,2557)]
+          ranges = [f"'{n}'!{a}" for n,c,s,e in spec for a in (f'A1:{c}1',f'A{s}:{c}{e}')]
+          data = [v['values'] for v in book.values_batch_get(ranges)['valueRanges']]
+          logs, summaries, strangles, snapshots, highs = [[data[i][0],*data[i+1]] for i in range(0,10,2)]
+          def hh(ts):
+              return dt.datetime.fromtimestamp(ts,ist).strftime('%H:%M:%S')
+          def iso(ts):
+              return dt.datetime.fromtimestamp(ts,ist).isoformat()
+          def rowdict(header,row):
+              return dict(zip(header,row))
+          def vec(header, row):
+              return [row.get(key,'') for key in header]
+          def edits(tab, end, rownum, header, row):
+              return {'range':f"'{tab}'!A{rownum}:{end}{rownum}",'values':[vec(header,row)]}
+          patches = []
+          si = [i for i,row in enumerate(summaries[1:],107) if row[83]=='Next Week']
+          assert len(si)==1
+          si = si[0]
+          summary = rowdict(summaries[0],summaries[si-106])
+          assert summary['Date']==day
+          outcomes = {}
+          if summary['Run Status']=='RUNNING':
+              for i,raw in enumerate(logs[1:],961):
+                  r = rowdict(logs[0],raw)
+                  if r['Expiry Choice']!='Next Week':
+                      continue
+                  assert r['Date']==day and r['Status']=='RUNNING'
+                  sl = r['SL %']
+                  net = []
+                  for side in ('CE','PE'):
+                      sym = r[side+' Symbol']
+                      bars = candles[sym]
+                      level = float(r[side+' Stop Price'])
+                      entry = float(r[side+' Entry'])
+                      price = r.get(side+' Exit Price')
+                      if price in (None,''):
+                          hit = next((c for c in bars[:-1] if c[2]>=level),None)
+                          price = level if hit else bars[-1][1]
+                          at = hh(hit[0] if hit else bars[-1][0])
+                          reason = 'STOP LOSS (FYERS 1m)' if hit else '15:00 EXIT (FYERS 1m open)'
+                          for key,value in [('SL Hit','HIT' if hit else 'NOT HIT'),('Hit Time',at if hit else ''),('Exit Price',price),('Exit Time',at),('Exit Reason',reason)]:
+                              r[f'{side} {key}']=value
+                      pnl = round(entry-float(price),2)
+                      r[side+' P&L']=pnl
+                      net.append(pnl)
+                      summary[f'{sl}% {side} Net']=pnl
+                      summary[f'{sl}% {side} SL']=(f'HIT @ {level:.2f}; {r[side+" Hit Time"]} ({r[side+" Exit Reason"]})' if r[side+' SL Hit']=='HIT' else f'NOT HIT; level {level:.2f}')
+                      outcomes[(str(sl),side)]=r
+                      summary[f'Day {side} High Premium']=max(c[2] for c in bars[:-1])
+                      summary[f'Day {side} Low Premium']=min(c[3] for c in bars[:-1])
+                      summary[f'{side} Exit Price']=bars[-1][1]
+                  r['Total P&L']=round(sum(net),2)
+                  r['Status']='COMPLETED'
+                  summary[f'{sl}% Profit']=round(sum(net)*65-total_charges(*[float(r[k]) for k in ('CE Entry','CE Exit Price','PE Entry','PE Exit Price')],65),2)
+                  logs[i-960]=vec(logs[0],r)
+                  patches.append(edits(spec[0][0],'AF',i,logs[0],r))
+              assert len(outcomes)==18
+              summary['Run Status']='COMPLETED'
+              summary['Entry Data Status']+='; OUTCOMES RECONSTRUCTED FROM FYERS 1-MINUTE OHLC; 15:00 OPEN PROXY'
+              summaries[si-106]=vec(summaries[0],summary)
+              patches.append(edits(spec[1][0],'CF',si,summaries[0],summary))
+          else:
+              assert summary['Run Status']=='COMPLETED'
+          
+          for i,raw in enumerate(highs[1:],2342):
+              r=rowdict(highs[0],raw)
+              if r.get('Symbol') not in candles or r.get('Family')!='Fixed Entry' or r.get('Window Coverage')=='COMPLETE MINUTE BARS':
+                  continue
+              assert r['Date']==day
+              bars=candles[r['Symbol']][:-1]
+              hi=max(bars,key=lambda c:c[2])
+              lo=min(bars,key=lambda c:c[3])
+              r.update({'Minute Candle High':hi[2],'High Candle Start':iso(hi[0]),'Minutes Available':330,'Expected Minutes':330,
+                        'Window Coverage':'COMPLETE MINUTE BARS','Full Window High':hi[2],
+                        'Full Window High At Or Above Stop': 'YES' if hi[2]>=float(r['Stop Price']) else 'NO',
+                        'Minute Candle Low':lo[3],'Low Candle Start':iso(lo[0]),'Full Window Low':lo[3],
+                        'Full Window Low At':iso(lo[0]),'Low Coverage':'COMPLETE MINUTE BARS'})
+              outcome=outcomes.get((str(r['SL %']),r['Side'])) if r['Expiry Choice']=='Next Week' else None
+              if outcome:
+                  side=r['Side']
+                  r['Exit Time']=f'{day}T{outcome[side+" Exit Time"]}+05:30'
+                  r['Recorded Exit Reason']=outcome[side+' Exit Reason']
+              patches.append(edits(spec[4][0],'AN',i,highs[0],r))
+          
+          rows=build(logs,summaries,strangles,snapshots)[day]
+          assert len(rows)==2187 and len({tuple(row[:12]) for row in rows})==2187
+          ws=book.worksheet('Multi Strike Logs')
+          dates=ws.get('A2:A',value_render_option='FORMULA')
+          assert not dates or not str(dates[0][0]).startswith('=')
+          old=[i for i,row in enumerate(dates,2) if row and row[0]==day]
+          first=old[0] if old else len(dates)+2
+          assert not old or old==list(range(first,first+len(rows)))
+          assert first+len(rows)-1<=ws.row_count
+          target=f"'Multi Strike Logs'!A{first}:Q{first+len(rows)-1}"
+          patches.append({'range':target,'values':rows})
+          result=book.values_batch_update({'valueInputOption':'RAW','data':patches})
+          assert len(result['responses'])==len(patches)
+          readback=book.values_get(target)['values']
+          assert len(readback)==2187 and all(row[0]==day for row in readback)
+          dashboard=book.worksheet('Multi Strike Dashboard')
+          view=dashboard.get('A1:H4')
+          assert len(view)>1 and len(view[1])>=8
+          print(f'Verified {len(readback)} Multi Strike rows; {len(patches)-1} source row updates; dashboard returns {len(view)-1} sample rows')
+          PY
