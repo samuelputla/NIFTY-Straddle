@@ -166,7 +166,8 @@ class History:
     def __init__(self, token, session, output):
         import requests
         self.http = requests.Session()
-        self.http.headers['Authorization'] = token
+        token = token.strip()
+        self.http.headers['Authorization'] = token if ':' in token else 'M2DACFCYUO-100:' + token
         self.day, self.output, self.cache = session, output, {}
 
     def __call__(self, symbol):

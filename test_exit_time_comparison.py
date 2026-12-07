@@ -1,5 +1,5 @@
 import unittest
-from exit_time_comparison import deadline,replay_leg,window_clocks,normalize_bars,compare
+from exit_time_comparison import deadline,replay_leg,window_clocks,normalize_bars,compare,History
 
 
 def bars(end):
@@ -7,6 +7,13 @@ def bars(end):
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_raw_and_prefixed_access_tokens(self):
+        from pathlib import Path
+        self.assertEqual(History('example-token','2026-12-07',Path('.')).http.headers['Authorization'],
+                         'M2DACFCYUO-100:example-token')
+        self.assertEqual(History('custom:example-token','2026-12-07',Path('.')).http.headers['Authorization'],
+                         'custom:example-token')
+
     def test_actual_expiry_date_selects_deadline(self):
         self.assertEqual(deadline('2026-12-08','08-12-2026'),'15:15')
         self.assertEqual(deadline('2026-12-08','2026-12-15'),'15:30')
