@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime
 from unittest.mock import patch
-from session_control import check, relevant, IST
+from session_control import check, relevant, IST, TARGETS
 
 NOW=datetime(2026,11,13,9,12,tzinfo=IST)
 class API:
@@ -10,6 +10,8 @@ class API:
     def dispatch(self,w,i): self.sent.append((w,i))
 
 class ControlTests(unittest.TestCase):
+    def test_only_active_strategy_and_close_targets(self):
+        self.assertEqual(set(TARGETS), {'fixed', 'strangle', 'close'})
     def runrow(self,**kw):
         return dict(id=1,created_at='2026-11-13T03:30:00Z',event='workflow_dispatch',status='completed',conclusion='failure',html_url='run',**kw)
     def test_failed_today_is_never_blindly_restarted(self):
@@ -34,4 +36,6 @@ class ControlTests(unittest.TestCase):
             self.assertIn('ACCEPTED',check(api,'fixed',NOW,lambda *a:False)['status'])
         self.assertEqual(len(api.sent),1)
         api=API([]);check(api,'fixed',NOW,lambda *a:False,True);self.assertEqual(api.sent,[])
+
+
 

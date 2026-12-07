@@ -11,7 +11,6 @@ from market_calendar import session_allowed
 IST = ZoneInfo('Asia/Kolkata')
 BOOK = '1yWpG7oLIpdT7MeX9yRQb6c1jTKXcfCDt4mH_x6mpeWI'
 TARGETS = {
-    'multi': ('multi-strike-publish.yml', time(16,15), time(23,59), {}, []),
     # A final 09:25 readiness gate can dispatch only until 09:35 IST.
     # The Fixed Entry workflow independently rejects a run that reaches its
     # collector window late; this does not create a post-entry retry path.
@@ -85,3 +84,5 @@ def main():
             out.write('## Paper workflow fallback\n'+ '\n'.join('- '+r['target']+': '+r['status'] for r in results))
 
 if __name__=='__main__':main()
+
+
