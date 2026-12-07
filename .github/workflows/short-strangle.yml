@@ -65,7 +65,7 @@ jobs:
   verify:
     if: ${{ github.event_name == 'push' || (github.event_name == 'schedule' && github.event.schedule == '35 9 * * 1-5') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'verify') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 50
     env:
       FYERS_ACCESS_TOKEN: ${{ secrets.FYERS_ACCESS_TOKEN }}
       GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
@@ -81,6 +81,19 @@ jobs:
           python -m unittest test_option_observations
       - name: Verify CE and PE stop paths through 15:00 using FYERS candles
         run: python -u -m short_strangle.close_session
+      - name: Record parallel 15:15 expiry-day and 15:30 non-expiry exits
+        if: always()
+        run: |
+          python -m unittest test_exit_time_comparison
+          python -u exit_time_comparison.py --wait
+      - name: Preserve parallel-exit candle evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parallel-exit-comparison-${{ github.run_id }}
+          path: exit_comparison_output/
+          retention-days: 30
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -97,4 +110,6 @@ jobs:
           path: option_observations/
           if-no-files-found: ignore
           retention-days: 30
+
+
 
