@@ -5,7 +5,6 @@ import math
 import os
 import time
 from datetime import date, datetime, timedelta, timezone
-from itertools import product
 from pathlib import Path
 
 from paper_option_charges import total_charges
@@ -14,7 +13,6 @@ IST = timezone(timedelta(hours=5, minutes=30))
 BOOK = '1yWpG7oLIpdT7MeX9yRQb6c1jTKXcfCDt4mH_x6mpeWI'
 START = date(2026, 12, 7)
 TITLE = 'Exit Time Comparison'
-MULTI_TITLE = 'Multi Strike Exit Comparison'
 HEADERS = ['Event ID', 'Date', 'Strategy', 'Distance %', 'Expiry Choice', 'Expiry', 'SL %',
            'Parallel Deadline IST', 'CE Symbol', 'PE Symbol', 'Quantity', 'CE Entry', 'PE Entry',
            '15:00 CE Exit', '15:00 PE Exit', '15:00 Net P&L', 'Parallel CE Exit', 'Parallel PE Exit',
@@ -22,9 +20,6 @@ HEADERS = ['Event ID', 'Date', 'Strategy', 'Distance %', 'Expiry Choice', 'Expir
            'Parallel Charges INR', 'Parallel Net P&L', 'Change Net P&L',
            'CE Window High', 'CE Window Low', 'PE Window High', 'PE Window Low',
            'CE Window Minutes', 'PE Window Minutes', 'Status', 'Evidence']
-MULTI_HEADERS = ['Event ID', 'Date', 'Straddle Expiry Choice', 'Straddle SL %', 'Strangle Expiry Choice',
-                 'Distance %', 'Strangle SL %', 'Straddle Deadline IST', 'Strangle Deadline IST',
-                 '15:00 Net P&L', 'Parallel Net P&L', 'Change Net P&L', 'Status', 'Evidence']
 EVIDENCE = ('Historical minute-open deadline exits; minute high >= original SL uses threshold paper fill; '
             'first crossing time is candle start, not tick execution; 09:30 <= premium window < deadline; '
             '15:00 baseline preserved; same entry and quantity; no live orders')
@@ -151,15 +146,7 @@ def compare(scenarios, fetch):
                r['baseline'], ce[0], pe[0], ce[1], pe[1], ce[2], pe[2], fees, net,
                round(net-r['baseline'], 2), ce[3], ce[4], pe[3], pe[4], ce[5], pe[5], 'COMPLETED', EVIDENCE]
         results.append((r, row))
-    multi = []
-    for (f, _), (s, _) in product([x for x in results if x[0]['family'] == 'Fixed Entry'],
-                                  [x for x in results if x[0]['family'] == 'Short Strangle']):
-        baseline = round(f['baseline'] + s['baseline'], 2)
-        net = round(f['parallel'] + s['parallel'], 2)
-        multi.append([f"{f['id']}+{s['id']}", f['day'], f['choice'], f['sl'], s['choice'], s['distance'],
-                      s['sl'], f['deadline']+':00', s['deadline']+':00', baseline, net,
-                      round(net-baseline, 2), 'COMPLETED', EVIDENCE])
-    return [row for _, row in results], multi
+    return [row for _, row in results]
 
 
 class History:
@@ -258,16 +245,17 @@ def main():
         sheets = dict(zip(names, [x.get('values',[]) for x in retry(lambda: book.values_batch_get(ranges))['valueRanges']]))
     (output/'source.json').write_text(json.dumps(sheets))
     scenarios = source_scenarios(sheets, session.isoformat())
-    logs, multi = compare(scenarios, History(os.environ['FYERS_ACCESS_TOKEN'], session.isoformat(), output))
-    (output/'results.json').write_text(json.dumps({'headers':HEADERS,'rows':logs,'multi_headers':MULTI_HEADERS,'multi_rows':multi}))
+    logs = compare(scenarios, History(os.environ['FYERS_ACCESS_TOKEN'], session.isoformat(), output))
+    (output/'results.json').write_text(json.dumps({'headers':HEADERS,'rows':logs}))
     if not args.no_publish:
         if book is None:
             raise ValueError('Recovery source mode requires --no-publish')
         upsert(book, TITLE, HEADERS, logs, session.isoformat())
-        upsert(book, MULTI_TITLE, MULTI_HEADERS, multi, session.isoformat())
-    print(f'Validated {len(logs)} strategy comparisons and {len(multi)} Multi Strike comparisons for {session}')
+    print(f'Validated {len(logs)} strategy comparisons for {session}')
 
 
 if __name__ == '__main__':
     main()
+
+
 

@@ -43,7 +43,7 @@ class ComparisonTests(unittest.TestCase):
     def test_nonexpiry_window_has_360_minutes(self):
         self.assertEqual(len(window_clocks('15:30')),360)
 
-    def test_multi_uses_each_component_deadline_and_recomputes_fees(self):
+    def test_strategy_comparisons_use_expiry_deadline_and_recompute_fees(self):
         leg={'entry':100,'stop':150,'stopped':False,'baseline_exit':90}
         def scenario(family,end):
             return {'id':family,'day':'2026-12-08','family':family,'choice':'Current Week',
@@ -51,10 +51,9 @@ class ComparisonTests(unittest.TestCase):
                     'distance':'' if family=='Fixed Entry' else 1,'quantity':65,'deadline':end,
                     'baseline':1000,'CE':{**leg,'symbol':'CE'},'PE':{**leg,'symbol':'PE'}}
         full=bars('15:30'); full['15:15'][1]=85;full['15:30'][1]=75
-        logs,multi=compare([scenario('Fixed Entry','15:15'),scenario('Short Strangle','15:30')],lambda s:full)
+        logs=compare([scenario('Fixed Entry','15:15'),scenario('Short Strangle','15:30')],lambda s:full)
         self.assertEqual(logs[0][16:18],[85,85]); self.assertEqual(logs[1][16:18],[75,75])
-        self.assertEqual(multi[0][7:9],['15:15:00','15:30:00'])
-        self.assertAlmostEqual(multi[0][10],logs[0][23]+logs[1][23])
+        self.assertEqual([r[7] for r in logs],['15:15:00','15:30:00'])
         self.assertNotEqual(logs[0][22],logs[1][22])
 
     def test_conflicting_price_duplicates_rejected(self):
@@ -65,4 +64,6 @@ class ComparisonTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
 
