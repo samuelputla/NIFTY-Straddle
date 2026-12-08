@@ -25,7 +25,7 @@ This standalone script was copied from core `today_test.py`, verified blob
 modified or executed by this observer. Future core changes do not silently
 change this study; compare versions deliberately.
 
-- Nearest-50 spot ATM CE and PE; entry quote requested as close to 09:30 IST as
+- Nearest-100 spot ATM (halfway rounds upward) CE and PE; entry quote requested as close to 09:30 IST as
   possible. Independent preparation can straddle a spot boundary; actual strike,
   quote-request/receipt time and the same late/ATM-shift flags are retained.
 - 65 units per leg; nine independent alternative stop percentages

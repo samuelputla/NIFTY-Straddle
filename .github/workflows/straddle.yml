@@ -126,7 +126,7 @@ jobs:
         run: python session_timing.py collector-ready
 
       - name: Verify additive option observations
-        run: python -m unittest test_option_observations
+        run: python -m unittest test_option_observations test_strike_rounding
 
       - name: Run selected fixed-entry straddle
         run: python -u ${{ matrix.script }}

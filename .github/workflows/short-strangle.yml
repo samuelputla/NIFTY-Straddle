@@ -40,7 +40,7 @@ jobs:
       - name: Verify isolated short strangle rules
         run: |
           python -m unittest discover -s short_strangle -p 'test_*.py'
-          python -m unittest test_option_observations
+          python -m unittest test_option_observations test_strike_rounding
       - name: Collect paper scenarios
         run: python -u -m short_strangle.collector
       - name: Audit saved paper configuration and accounting
@@ -78,7 +78,7 @@ jobs:
       - run: python -m pip install -r requirements-paper.txt
       - run: |
           python -m unittest discover -s short_strangle -p 'test_*.py'
-          python -m unittest test_option_observations
+          python -m unittest test_option_observations test_strike_rounding
       - name: Verify CE and PE stop paths through 15:00 using FYERS candles
         run: python -u -m short_strangle.close_session
       - name: Record parallel 15:15 expiry-day and 15:30 non-expiry exits

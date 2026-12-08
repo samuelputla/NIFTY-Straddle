@@ -360,7 +360,8 @@ def get_current_day_open(today):
 
 
 def nearest_atm(spot):
-    return int((spot + 25) // 50) * 50
+    # Nearest 100-point strike; exact halfway values round upward.
+    return int((spot + 50) // 100) * 100
 
 
 def get_atm_options(chain_response, atm):

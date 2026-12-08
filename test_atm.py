@@ -30,8 +30,8 @@ chain = response["data"]
 # NIFTY spot
 spot = chain["optionsChain"][0]["ltp"]
 
-# Nearest 50-point strike
-atm = round(spot / 50) * 50
+# Nearest 100-point strike
+atm = int((spot + 50) // 100) * 100
 
 # Nearest expiry
 expiry = chain["expiryData"][0]
