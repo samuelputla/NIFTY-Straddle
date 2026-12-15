@@ -57,6 +57,6 @@ empty session.
 | Time (IST, weekdays) | What happens |
 | --- | --- |
 | before 09:00 | You run `python get_token.py` |
-| ~08:56 | Wake-up commit starts the Fixed Entry straddle collector |
-| ~09:11 | Wake-up commit starts the Short Strangle collector |
+| 09:10 | One scheduled wake-up starts the Paper Session Fallback, which dispatches both the Fixed Entry straddle and Short Strangle collectors |
+| by 09:27 | Both collectors running |
 | 09:30 | Paper entries |
