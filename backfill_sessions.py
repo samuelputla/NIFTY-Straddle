@@ -334,11 +334,11 @@ def write_fixed(book, results):
                 raise RuntimeError(f"{r['Date']} {r['Expiry Choice']} {r['SL %']}%: log row already exists")
             log_appends.append([r.get(h, '') for h in lh])
     if updates:
-        summary_ws.batch_update(updates, value_input_option='USER_ENTERED')
+        summary_ws.batch_update(updates, value_input_option='RAW')
     if appends:
-        summary_ws.append_rows(appends, value_input_option='USER_ENTERED')
+        summary_ws.append_rows(appends, value_input_option='RAW')
     if log_appends:
-        logs_ws.append_rows(log_appends, value_input_option='USER_ENTERED')
+        logs_ws.append_rows(log_appends, value_input_option='RAW')
     return len(updates), len(appends), len(log_appends)
 
 
