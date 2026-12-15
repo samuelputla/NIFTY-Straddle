@@ -1,0 +1,56 @@
+name: Backfill Missed Sessions
+run-name: Backfill ${{ inputs.mode }} ${{ inputs.dates }}
+# Rebuilds missed Fixed Entry / Short Strangle paper sessions from FYERS 1-minute candles.
+# Read-only FYERS data methods; preview writes nothing; write mode fills only missed/incomplete rows.
+on:
+  workflow_dispatch:
+    inputs:
+      dates:
+        description: Comma-separated session dates (YYYY-MM-DD)
+        required: true
+        default: '2026-12-09,2026-12-10,2026-12-11,2026-12-14,2026-12-15'
+      strategies:
+        description: fixed, strangle or fixed,strangle
+        default: 'fixed,strangle'
+      mode:
+        description: preview (no Sheet writes) or write
+        type: choice
+        options: [preview, write]
+        default: preview
+      expired_budget:
+        description: Max FYERS expired-contract data requests (Standard plan allows 10/day)
+        default: '10'
+permissions:
+  contents: read
+concurrency:
+  group: nifty-backfill
+  cancel-in-progress: false
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FYERS_ACCESS_TOKEN: ${{ secrets.FYERS_ACCESS_TOKEN }}
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-paper.txt
+      - name: Check today's FYERS token
+        run: python fyers_token_check.py
+      - name: Unit checks
+        run: python -m unittest test_backfill_sessions
+      - name: Backfill
+        run: >
+          python -u backfill_sessions.py --dates "${{ inputs.dates }}" --strategies "${{ inputs.strategies }}"
+          --mode "${{ inputs.mode }}" --expired-budget "${{ inputs.expired_budget }}"
+      - name: Keep raw candles and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backfill-${{ inputs.mode }}-${{ github.run_id }}
+          path: backfill_output/
+          if-no-files-found: ignore
+          retention-days: 90
