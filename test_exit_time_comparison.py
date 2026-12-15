@@ -60,7 +60,23 @@ class ComparisonTests(unittest.TestCase):
         from datetime import datetime
         from exit_time_comparison import IST
         at=int(datetime(2026,12,7,9,30,tzinfo=IST).timestamp())
-        with self.assertRaises(ValueError):normalize_bars([[at,80,90,70,85,1],[at,80,91,70,85,1]],'2026-12-07')
+        clean=normalize_bars([[at,80,90,70,85,1],[at,80,91,70,85,1]],'2026-12-07')
+        self.assertNotIn('09:30',clean); self.assertEqual(set(clean.conflicts),{'09:30'})
+        leg={'stopped':False,'stop':500,'baseline_exit':80,'baseline_time':'15:00:00'}
+        with self.assertRaisesRegex(ValueError,'Conflicting OHLC at duplicate timestamp 09:30'):replay_leg(leg,clean,'15:30')
+
+    def test_conflicting_duplicate_outside_window_ignored(self):
+        from datetime import datetime,timedelta
+        from exit_time_comparison import IST
+        start=datetime(2026,12,7,9,30,tzinfo=IST)
+        rows=[[int((start+timedelta(minutes=i)).timestamp()),80,90,70,85,1] for i in range(0,122)]
+        late=int(datetime(2026,12,7,15,29,tzinfo=IST).timestamp())
+        rows=[[int((start+timedelta(minutes=i)).timestamp()),80,90,70,85,1] for i in range(361)]
+        rows+= [[late,81,95,70,85,1]]
+        bars=normalize_bars(rows,'2026-12-07')
+        leg={'stopped':False,'stop':500,'baseline_exit':80,'baseline_time':'15:00:00'}
+        self.assertEqual(replay_leg(leg,bars,'15:15')[0],80)
+        with self.assertRaises(ValueError):replay_leg(leg,bars,'15:30')
 
 
 if __name__=='__main__':unittest.main()

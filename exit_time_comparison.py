@@ -96,8 +96,13 @@ def source_scenarios(sheets, session):
     return output
 
 
+class Bars(dict):
+    """Minute bars keyed HH:MM; `conflicts` holds minutes FYERS returned twice with different OHLC."""
+    conflicts = frozenset()
+
+
 def normalize_bars(candles, session):
-    result = {}
+    result, conflicts = Bars(), set()
     for row in candles:
         at = datetime.fromtimestamp(row[0], IST)
         if at.date().isoformat() != session:
@@ -105,9 +110,15 @@ def normalize_bars(candles, session):
         if at.second or not 0 < row[3] <= min(row[1], row[4]) <= max(row[1], row[4]) <= row[2]:
             raise ValueError('Invalid minute candle')
         clock = at.strftime('%H:%M')
+        if clock in conflicts:
+            continue
         if clock in result and result[clock][:5] != row[:5]:
-            raise ValueError('Conflicting OHLC at duplicate timestamp')
+            # Unusable minute: dropped here; replay_leg refuses it if the window needs it.
+            conflicts.add(clock)
+            del result[clock]
+            continue
         result[clock] = row
+    result.conflicts = frozenset(conflicts)
     return result
 
 
@@ -119,6 +130,9 @@ def window_clocks(end):
 
 def replay_leg(leg, bars, end):
     required = window_clocks(end)
+    clash = sorted((set(required) | {end}) & set(getattr(bars, 'conflicts', ())))
+    if clash:
+        raise ValueError('Conflicting OHLC at duplicate timestamp ' + ', '.join(clash))
     if (set(required) | {end}) - bars.keys():
         raise ValueError(f'Incomplete candle coverage through {end}')
     high = max(bars[c][2] for c in required)
