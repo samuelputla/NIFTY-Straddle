@@ -1,6 +1,6 @@
 purpose:
   stands_in_for: Google Sheets transient quota and service failures
-  unblocks: Verify the rolling collector transport and cached checkpoint retries
+  unblocks: Verify the shared Sheets transport retry rules
 assumptions:
   - id: transient-read-retry
     status: supported
@@ -14,7 +14,7 @@ assumptions:
     claim: The reduced request volume avoids shared-service-account quota exhaustion during a full live session.
     reason: Other collectors share the quota and a full session has not run with this change.
     verification: Unit tests establish one startup batch and no checkpoint rereads; production session verification remains pending.
-    source: rolling_collector.py; SHEETS_QUOTA_FIX.md
+    source: sheets_resilience.py
     updated_at: '2026-11-04'
 fingerprints:
   - id: local-quota-check

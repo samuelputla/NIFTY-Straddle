@@ -1,17 +1,15 @@
-"""Read-only daily execution health for the two additional research workflows."""
+"""Read-only daily execution health for the Short Strangle research workflow."""
 import json,os,sys
 from datetime import datetime,time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 import requests
 from market_calendar import session_allowed
-from nifty_study.calendar import session as equity_session
 IST=ZoneInfo('Asia/Kolkata');REPO='samuelputla/NIFTY-Straddle'
-TARGETS={'short-strangle.yml':{'name':'Short Strangle Paper Research','start':time(9,10),'ready':time(9,20),'finish':time(15,15)},'nifty-study.yml':{'name':'Nifty study','start':time(16,30),'ready':time(16,40),'finish':time(17,5)}}
+TARGETS={'short-strangle.yml':{'name':'Short Strangle Paper Research','start':time(9,10),'ready':time(9,20),'finish':time(15,15)}}
 ACTIVE={'queued','in_progress','waiting','requested','pending'}
 ALERTS={'MISSING','QUEUED','FAILED','STALLED','REVIEW','ACCESS ERROR'}
 def expected(workflow,day):
- if workflow=='nifty-study.yml':return equity_session(day) is not None
  allowed,reason=session_allowed(day)
  if not allowed and 'outside verified' in reason:raise ValueError(reason)
  return allowed
@@ -24,7 +22,7 @@ def evaluate(workflow,runs,now):
  if not due:return {**result,'status':'NO SESSION','reason':'No configured trading session for this workflow'}
  normal=[]
  for run in runs:
-  # Source-code push runs for the equity study run tests only, never the study.
+  # Only scheduled or manual runs count as a collection attempt.
   if run.get('event') not in ('schedule','workflow_dispatch'):continue
   stamp=datetime.fromisoformat(run['created_at'].replace('Z','+00:00')).astimezone(IST)
   if stamp.date()==now.date():normal.append(run)

@@ -1,6 +1,6 @@
 # Option Entry Snapshots And Premium Highs
 
-Forward collection for Fixed Entry, Time Based, Delta Based and Short Strangle.
+Forward collection for Fixed Entry and Short Strangle.
 The current three expiry choices and nine SL alternatives remain in place.
 Cash-equity studies do not have CE/PE legs or option Greeks.
 
