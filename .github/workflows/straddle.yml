@@ -59,6 +59,13 @@ jobs:
         if: ${{ !inputs.setup_only && (inputs.test_mode || steps.window.outputs.allowed == 'true') }}
         with:
           python-version: "3.11"
+      - name: Check today's FYERS token (renew with get_token.py)
+        if: ${{ !inputs.setup_only && (inputs.test_mode || steps.window.outputs.allowed == 'true') }}
+        env:
+          FYERS_ACCESS_TOKEN: ${{ secrets.FYERS_ACCESS_TOKEN }}
+        run: |
+          python -m pip install requests
+          python fyers_token_check.py
       - name: Allocate separate rows for all expiry collectors
         id: allocate
         if: ${{ !inputs.setup_only && (inputs.test_mode || steps.window.outputs.allowed == 'true') }}
