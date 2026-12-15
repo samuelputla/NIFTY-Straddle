@@ -16,5 +16,5 @@ class HealthTests(unittest.TestCase):
  def test_mixed_runs_require_review(self):self.assertEqual(evaluate(W,[run(conclusion='failure'),run(id=2)],at('15:20:00'))['status'],'REVIEW')
  def test_calendar_and_unknown_year(self):
   self.assertEqual(evaluate(W,[],at('17:20:00','2026-11-08'))['status'],'NO SESSION')
-  self.assertEqual(evaluate(W,[],at('17:20:00','2027-01-04'))['status'],'REVIEW')
+  self.assertEqual(evaluate(W,[],at('17:20:00','2027-01-26'))['status'],'REVIEW')
 if __name__=='__main__':unittest.main()

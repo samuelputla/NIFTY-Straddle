@@ -84,6 +84,6 @@ class ValidationTests(unittest.TestCase):
   from eod_validation import TABS,FIXED
   self.assertEqual(TABS,list(FIXED))
  def test_calendar(self):
-  self.assertTrue(session_allowed(DAY)[0]);self.assertFalse(session_allowed('2026-10-31')[0]);self.assertFalse(session_allowed('2026-11-10')[0]);self.assertFalse(session_allowed('2027-01-04')[0])
+  self.assertTrue(session_allowed(DAY)[0]);self.assertFalse(session_allowed('2026-10-31')[0]);self.assertFalse(session_allowed('2026-11-10')[0]);self.assertTrue(session_allowed('2027-01-04')[0]);self.assertIn('Provisional',session_allowed('2027-01-04')[1]);self.assertFalse(session_allowed('2027-01-02')[0]);self.assertFalse(session_allowed('2027-01-26')[0]);self.assertIn('outside verified',session_allowed('2027-01-26')[1])
 if __name__=='__main__':unittest.main()
 

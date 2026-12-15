@@ -20,5 +20,5 @@ Fallback GitHub crons are additional attempts, not an independent timing guarant
 
 Collectors are paper-only. No broker order endpoint is authorized. The option observer captures entry Greeks/depth and 09:30–15:00 highs, with actual timing and availability. Missing historical entry Greeks cannot be recreated from a current API quote. Historical margin has no as-of calculator; current verification amounts must not become historical entry margins.
 
-Retired Automatic Session Control / Daily Historical Validation workflows are not installed. Old `automation_dispatch.py` / `workflow_health.py` (now Fixed Entry / Short Strangle only) are historical helpers, not proof of an active schedule. Calendar checks fail closed outside their verified 2026 interval and need updating before 2027.
+Retired Automatic Session Control / Daily Historical Validation workflows are not installed. Old `automation_dispatch.py` / `workflow_health.py` (now Fixed Entry / Short Strangle only) are historical helpers, not proof of an active schedule. Calendar checks (`market_calendar.py`) cover the verified 7 October–31 December 2026 interval plus a provisional 1–25 January 2027 bridge (weekdays only; NSE's 2027 holiday circular was not yet published on 15 December 2026). They fail closed from 26 January 2027 until the official 2027 list is added.
 
