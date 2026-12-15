@@ -13,10 +13,6 @@ credentials/
 
 # Local files
 *.log
-nifty-study-report/
 short_strangle_output/
 
-short-term-report/
-.short-term-test-deps/
 outputs/
-short-term-fixture*.log

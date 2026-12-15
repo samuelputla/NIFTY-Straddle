@@ -62,26 +62,28 @@ class TransportTests(unittest.TestCase):
    with self.assertRaises(DataUnavailable):History('fixture',root,self.base).get('CE',DAY)
 class ValidationTests(unittest.TestCase):
  def fixture(self):
-  sh=['Date','Expiry','Status','Data Status']+[f'{p}% Profit' for p in LEVELS]+[f'{p}% Cycles' for p in LEVELS]+[f'{p}% Charges' for p in LEVELS]
-  summary=[sh,[DAY,'2026-11-23','COMPLETED','Observed paper quotes']+[3450]*9+[3]*9+[450]*9]
-  lh=['Date','SL %','Cycle','Strike','Expiry','Entry Time','Entry Spot','Reference Delta','CE Symbol','PE Symbol','CE Entry','PE Entry','CE Exit','PE Exit','CE Exit Time','PE Exit Time','CE Exit Reason','PE Exit Reason','CE Points','PE Points','Net P&L','Charges','Close Time','Close Delta','Delta Changed','Data Status']
-  logs=[lh];slots=['09:30:00','11:20:00','13:10:00','15:00:00']
-  for p in LEVELS:
-   for i in range(3):logs.append([DAY,p,i+1,22750,'2026-11-23',at(slots[i]).isoformat(),22750,'','CE','PE',100,100,90,90,at(slots[i+1]).isoformat(),at(slots[i+1]).isoformat(),'TIME RESET' if i<2 else '15:00 EXIT','TIME RESET' if i<2 else '15:00 EXIT',10,10,1150,150,at(slots[i+1]).isoformat(),'','',''])
+  sh=['Date','Expiry','DTE','Run Status','Entry Data Status']+[f'{p}% Profit' for p in LEVELS]
+  summary=[sh,[DAY,'2026-11-23',24,'COMPLETED','Observed paper quotes']+[1150]*9]
+  lh=['Date','SL %','ATM','Expiry','Entry Time','NIFTY Spot','CE Symbol','PE Symbol','CE Entry','PE Entry','CE Exit Price','PE Exit Price','CE Exit Time','PE Exit Time','CE Exit Reason','PE Exit Reason','CE P&L','PE P&L']
+  logs=[lh]
+  for p in LEVELS:logs.append([DAY,p,22750,'2026-11-23',at('09:30:00').isoformat(),22750,'CE','PE',100,100,90,90,at('15:00:00').isoformat(),at('15:00:00').isoformat(),'15:00 EXIT','15:00 EXIT',10,10])
   class FakeHistory:
    def get(self,symbol,day):
     if symbol=='NSE:NIFTY50-INDEX':return {at('09:30:00')+timedelta(minutes=i):[0,22750,22755,22745,22750,65] for i in range(331)}
     return {at('09:30:00')+timedelta(minutes=i):[0,100,105,85,90,65] for i in range(331)}
   return summary,logs,FakeHistory()
- def test_complete_three_cycle_reconciliation(self):
-  s,l,h=self.fixture();r=validate('Time Based - Monthly',s,l,DAY,h,'2026-11-23');self.assertEqual(r['status'],'PASSED',r);self.assertEqual(r['checked_legs'],54)
+ def test_complete_fixed_entry_reconciliation(self):
+  s,l,h=self.fixture();r=validate('Monthly Expiry',s,l,DAY,h,'2026-11-23');self.assertEqual(r['status'],'PASSED',r);self.assertEqual(r['checked_legs'],18)
  def test_missing_data_not_false_arithmetic_failure(self):
   s,l,h=self.fixture()
   def missing(*args):raise DataUnavailable('fixture missing')
-  h.get=missing;r=validate('Time Based - Monthly',s,l,DAY,h,'2026-11-23');self.assertEqual(r['status'],'DATA UNAVAILABLE');self.assertFalse(any(x['level']=='ERROR' and x['check']=='arithmetic' for x in r['findings']))
- def test_corrupt_profit_and_duplicate_cycle_detected(self):
-  s,l,h=self.fixture();s[1][4]=3451;l.append(l[1][:]);r=validate('Time Based - Monthly',s,l,DAY,h,'2026-11-23');self.assertEqual(r['status'],'REVIEW');self.assertTrue(any(x['check']=='duplicates' for x in r['findings']));self.assertTrue(any(x['check']=='arithmetic' for x in r['findings']))
+  h.get=missing;r=validate('Monthly Expiry',s,l,DAY,h,'2026-11-23');self.assertEqual(r['status'],'DATA UNAVAILABLE');self.assertFalse(any(x['level']=='ERROR' and x['check']=='arithmetic' for x in r['findings']))
+ def test_corrupt_profit_and_duplicate_entry_detected(self):
+  s,l,h=self.fixture();s[1][5]=1151;l.append(l[1][:]);r=validate('Monthly Expiry',s,l,DAY,h,'2026-11-23');self.assertEqual(r['status'],'REVIEW');self.assertTrue(any(x['check']=='duplicates' for x in r['findings']));self.assertTrue(any(x['check']=='arithmetic' for x in r['findings']))
+ def test_only_fixed_entry_tabs_validated(self):
+  from eod_validation import TABS,FIXED
+  self.assertEqual(TABS,list(FIXED))
  def test_calendar(self):
-  self.assertTrue(session_allowed(DAY)[0]);self.assertFalse(session_allowed('2026-10-31')[0]);self.assertFalse(session_allowed('2026-11-10')[0]);self.assertFalse(session_allowed('2027-01-04')[0])
+  self.assertTrue(session_allowed(DAY)[0]);self.assertFalse(session_allowed('2026-10-31')[0]);self.assertFalse(session_allowed('2026-11-10')[0]);self.assertTrue(session_allowed('2027-01-04')[0]);self.assertIn('Provisional',session_allowed('2027-01-04')[1]);self.assertFalse(session_allowed('2027-01-02')[0]);self.assertFalse(session_allowed('2027-01-26')[0]);self.assertIn('outside verified',session_allowed('2027-01-26')[1])
 if __name__=='__main__':unittest.main()
 

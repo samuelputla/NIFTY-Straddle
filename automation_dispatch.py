@@ -8,11 +8,8 @@ import re
 from market_calendar import session_allowed
 IST=ZoneInfo('Asia/Kolkata');REPO='samuelputla/NIFTY-Straddle'
 BOOK='1yWpG7oLIpdT7MeX9yRQb6c1jTKXcfCDt4mH_x6mpeWI'
-ABC_WORKFLOW='abc-equity-paper.yml'
 WORKFLOWS={
- 'straddle.yml':({'test_mode':'false','setup_only':'false'},['Straddle Fixed Summary']),
- 'rolling-straddles.yml':({'setup_only':'false'},['Time Based Summary','Delta Based Summary']),
- ABC_WORKFLOW:({'collect':'true'},['ABC Paper Trades'])}
+ 'straddle.yml':({'test_mode':'false','setup_only':'false'},['Straddle Fixed Summary'])}
 ACTIVE={'queued','in_progress','waiting','requested','pending'}
 class GitHub:
  def __init__(self,token,base='https://api.github.com'):
@@ -37,10 +34,8 @@ def blocker(runs,day):
  if today:return 'Existing current-day run; failed/partial runs require review, not an automatic rerun',today
  return '',[]
 def safe_dispatch(api,workflow,inputs,day,has_entry,now_fn=lambda:datetime.now(IST),kind='start'):
- deadline=dt_time(9,15) if workflow==ABC_WORKFLOW else dt_time(9,25)
+ deadline=dt_time(9,25)
  def relevant(runs):
-  if workflow==ABC_WORKFLOW:
-   return [r for r in runs if r.get('event')=='schedule' or r.get('display_title')=='ABC live paper collection']
   if kind!='audit':return runs
   # An explicitly dated past-session verification is not today's scheduled audit.
   def keep(r):
