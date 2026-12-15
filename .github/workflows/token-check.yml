@@ -1,0 +1,20 @@
+name: FYERS Token Check
+# Manual, read-only check that today's FYERS_ACCESS_TOKEN secret works.
+# Calls the FYERS profile endpoint only; writes nothing to Sheets; places no orders.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FYERS_ACCESS_TOKEN: ${{ secrets.FYERS_ACCESS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install requests
+      - run: python fyers_token_check.py
