@@ -88,3 +88,33 @@ class Rules(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FakeWS:
+    def __init__(self, values):
+        self.values, self.updates, self.appends = values, [], []
+    def get_all_values(self):
+        return self.values
+    def batch_update(self, updates, value_input_option):
+        self.updates += updates
+    def append_rows(self, rows, value_input_option):
+        self.appends += rows
+
+
+class WriteStrangle(unittest.TestCase):
+    def test_summary_written_per_day(self):
+        sym = b.Symbols({}, {date(2026, 12, 29)})
+        all_sc = []
+        for day in (date(2026, 12, 9), date(2026, 12, 10)):
+            global DAY
+            DAY = day
+            exp = {'Current Week': date(2026, 12, 15), 'Next Week': date(2026, 12, 22), 'Monthly': date(2026, 12, 29)}
+            all_sc += b.strangle_session(day, 25060.0, exp, sym, lambda s: bars(50))[0]
+        DAY = date(2026, 12, 9)
+        summary = FakeWS([b.strangle.SUMMARY_HEADERS] + [[d, str(x), c, '', 'INCOMPLETE'] for d in ('2026-12-09', '2026-12-10')
+                                                         for x in b.strangle.DISTANCES for c in b.CHOICES])
+        logs = FakeWS([b.strangle.HEADERS])
+        book = type('Book', (), {'worksheet': lambda self, name: summary if name == b.strangle.SUMMARY else logs})()
+        n_logs, n_sum = b.write_strangle(book, all_sc)
+        self.assertEqual((n_logs, n_sum), (162, 18))
+        self.assertEqual({u['values'][0][0] for u in summary.updates}, {'2026-12-09', '2026-12-10'})

@@ -324,7 +324,7 @@ def write_fixed(book, results):
                  if len(r) > max(key_i) and r[key_i[0]] == s['Date'] and r[key_i[1]] == s['Expiry Choice']]
         if match:
             row = summary[match[0] - 1]
-            if row[sh.index('Run Status')] == 'COMPLETED':
+            if row[sh.index('Run Status')] == 'COMPLETED' and 'backfill' not in row[sh.index('Entry Data Status')].lower():
                 raise RuntimeError(f"{s['Date']} {s['Expiry Choice']}: existing COMPLETED row; refusing to overwrite")
             updates.append({'range': f'A{match[0]}', 'values': [values]})
         else:
@@ -352,20 +352,26 @@ def write_strangle(book, scenarios):
         row = sc.row()
         i = log_rows.get(row[0])
         if i:
-            if logs[i - 1][strangle.HEADERS.index('Status')] == 'COMPLETED':
+            old = logs[i - 1]
+            if old[strangle.HEADERS.index('Status')] == 'COMPLETED' and RUN_TYPE not in old[strangle.HEADERS.index('Coverage Notes')]:
                 raise RuntimeError(f'{row[0]}: existing COMPLETED row; refusing to overwrite')
             updates_l.append({'range': f'A{i}', 'values': [row]})
         else:
             appends_l.append(row)
-    for row in strangle.summary_rows(scenarios):
-        key = (row[0], str(row[1]), row[2])
-        i = sum_rows.get(key)
-        if i:
-            if summary[i - 1][4] == 'COMPLETED':
-                raise RuntimeError(f'{key}: existing COMPLETED summary; refusing to overwrite')
-            updates_s.append({'range': f'A{i}', 'values': [row]})
-        else:
-            appends_s.append(row)
+    by_day = {}
+    for sc in scenarios:
+        by_day.setdefault(sc.day, []).append(sc)
+    for day_scenarios in by_day.values():
+        for row in strangle.summary_rows(day_scenarios):
+          key = (row[0], str(row[1]), row[2])
+          i = sum_rows.get(key)
+          if i:
+              old = summary[i - 1]
+              if old[4] == 'COMPLETED' and RUN_TYPE not in (old[14] if len(old) > 14 else ''):
+                  raise RuntimeError(f'{key}: existing COMPLETED summary; refusing to overwrite')
+              updates_s.append({'range': f'A{i}', 'values': [row]})
+          else:
+              appends_s.append(row)
     if updates_l:
         logs_ws.batch_update(updates_l, value_input_option='RAW')
     if appends_l:
