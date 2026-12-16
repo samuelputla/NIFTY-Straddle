@@ -16,6 +16,15 @@ class ControlTests(unittest.TestCase):
         return dict(id=1,created_at='2026-11-13T03:30:00Z',event='workflow_dispatch',status='completed',conclusion='failure',html_url='run',**kw)
     def test_failed_today_is_never_blindly_restarted(self):
         api=API([self.runrow()]);self.assertEqual(check(api,'fixed',NOW,lambda *a:False)['status'],'EXISTS');self.assertFalse(api.sent)
+    def test_run_that_ended_before_window_does_not_block(self):
+        # 16 Dec 2026: GitHub fired Fixed Entry at 04:58 IST; it was cancelled at 05:58 IST.
+        row=self.runrow();row.update(event='schedule',status='completed',conclusion='cancelled',created_at='2026-11-12T23:28:25Z',updated_at='2026-11-13T00:28:44Z')
+        self.assertEqual(check(API([row]),'fixed',NOW,lambda *a:False,True)['status'],'WOULD DISPATCH')
+        row.update(conclusion='failure')
+        self.assertEqual(check(API([row]),'fixed',NOW,lambda *a:False,True)['status'],'WOULD DISPATCH')
+    def test_failure_inside_window_still_blocks(self):
+        row=self.runrow();row.update(updated_at='2026-11-13T03:35:00Z')
+        api=API([row]);self.assertEqual(check(api,'fixed',NOW,lambda *a:False)['status'],'EXISTS');self.assertFalse(api.sent)
     def test_late_start_never_dispatches(self):
         api=API([]);self.assertEqual(check(api,'fixed',NOW.replace(hour=10),lambda *a:False)['status'],'NOT DUE')
     def test_sheet_blocks_missing_run(self):
