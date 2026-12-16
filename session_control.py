@@ -22,8 +22,20 @@ TARGETS = {
 def same_day(run, now):
     return datetime.fromisoformat(run['created_at'].replace('Z','+00:00')).astimezone(IST).date() == now.date()
 
+def ended_before_window(key, run, now):
+    """A run that finished before this target's window opened never reached entry.
+
+    GitHub has fired schedules hours early; such runs end (cancelled, failed or
+    stopped by early_start_guard.py) long before the window and must not stop
+    the fallback from starting a real run. Failures inside the window still block.
+    """
+    if run.get('status') in ACTIVE or not run.get('updated_at'): return False
+    ended = datetime.fromisoformat(run['updated_at'].replace('Z','+00:00')).astimezone(IST)
+    return ended.date() == now.date() and ended.time() < TARGETS[key][1]
+
 def relevant(key, run, now):
     if run.get('head_branch','main') != 'main': return False
+    if ended_before_window(key, run, now): return False
     event = run.get('event')
     if event not in ('schedule','workflow_dispatch'): return False
     title = run.get('display_title','').lower()
