@@ -49,12 +49,26 @@ def relevant(key, run, now):
         return run.get('status') in ACTIVE or created >= now - timedelta(minutes=14)
     return run.get('status') in ACTIVE or same_day(run,now)
 
+def stopped_before_collectors(api, run):
+    """A finished Fixed Entry run whose collector jobs never started took no entry.
+
+    On 21 Dec 2026 the 09:11 run failed its FYERS token check in wait-for-session
+    (token renewed a few minutes later), and the 09:25 fallback refused to retry.
+    Only the collector (matrix) jobs can enter, so if every one of them was
+    skipped the session is still untouched and a retry inside the window is safe.
+    """
+    if run.get('status') in ACTIVE or run.get('conclusion') not in ('failure', 'cancelled'): return False
+    collectors = [j for j in api.jobs(run['id']) if j.get('name') != 'wait-for-session']
+    return all(j.get('conclusion') == 'skipped' for j in collectors)
+
 def check(api, key, now, has_entry, dry_run=False):
     workflow, start, end, inputs, tabs = TARGETS[key]
     if not start <= now.time() < end:
         return {'target':key,'status':'NOT DUE'}
     def blockers():
-        return [r for r in api.runs(workflow) if relevant(key,r,now)]
+        found = [r for r in api.runs(workflow) if relevant(key,r,now)]
+        if key == 'fixed': found = [r for r in found if not stopped_before_collectors(api, r)]
+        return found
     found = blockers()
     if found:
         return {'target':key,'status':'EXISTS','runs':[r['html_url'] for r in found]}

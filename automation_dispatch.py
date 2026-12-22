@@ -22,6 +22,9 @@ class GitHub:
    if len(runs)<100:break
   else:raise RuntimeError('Workflow pagination incomplete; dispatch refused')
   return result
+ def jobs(self,run_id):
+  r=self.session.get(f'{self.base}/repos/{REPO}/actions/runs/{run_id}/jobs',params={'per_page':100},timeout=(3,12));r.raise_for_status()
+  return r.json()['jobs']
  def dispatch(self,workflow,inputs):
   r=self.session.post(f'{self.base}/repos/{REPO}/actions/workflows/{workflow}/dispatches',json={'ref':'main','inputs':inputs},timeout=(3,12));r.raise_for_status()
   if r.status_code not in (200,204):raise RuntimeError('Unexpected dispatch response')
