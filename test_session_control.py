@@ -5,8 +5,9 @@ from session_control import check, relevant, IST, TARGETS
 
 NOW=datetime(2026,11,13,9,12,tzinfo=IST)
 class API:
-    def __init__(self,runs): self.rows=runs;self.sent=[]
+    def __init__(self,runs,jobs=None): self.rows=runs;self.sent=[];self.job_rows=jobs or [{'name':'Current Week Expiry','conclusion':'failure'}]
     def runs(self,w): return self.rows
+    def jobs(self,run_id): return self.job_rows
     def dispatch(self,w,i): self.sent.append((w,i))
 
 class ControlTests(unittest.TestCase):
@@ -25,6 +26,19 @@ class ControlTests(unittest.TestCase):
     def test_failure_inside_window_still_blocks(self):
         row=self.runrow();row.update(updated_at='2026-11-13T03:35:00Z')
         api=API([row]);self.assertEqual(check(api,'fixed',NOW,lambda *a:False)['status'],'EXISTS');self.assertFalse(api.sent)
+    def test_token_failure_before_collectors_is_retried(self):
+        # 21 Dec 2026: the 09:11 run failed its token check; the collector jobs were skipped.
+        row=self.runrow();row.update(updated_at='2026-11-13T03:41:50Z')
+        jobs=[{'name':'wait-for-session','conclusion':'failure'},{'name':'matrix.name','conclusion':'skipped'}]
+        self.assertEqual(check(API([row],jobs),'fixed',NOW,lambda *a:False,True)['status'],'WOULD DISPATCH')
+    def test_collector_failure_still_blocks(self):
+        row=self.runrow();row.update(updated_at='2026-11-13T03:41:50Z')
+        jobs=[{'name':'wait-for-session','conclusion':'success'},{'name':'Current Week Expiry','conclusion':'failure'},{'name':'Next Week Expiry','conclusion':'skipped'}]
+        self.assertEqual(check(API([row],jobs),'fixed',NOW,lambda *a:False,True)['status'],'EXISTS')
+    def test_running_run_always_blocks(self):
+        row=self.runrow();row.update(status='in_progress',conclusion=None)
+        jobs=[{'name':'wait-for-session','conclusion':None},{'name':'matrix.name','conclusion':'skipped'}]
+        self.assertEqual(check(API([row],jobs),'fixed',NOW,lambda *a:False,True)['status'],'EXISTS')
     def test_late_start_never_dispatches(self):
         api=API([]);self.assertEqual(check(api,'fixed',NOW.replace(hour=10),lambda *a:False)['status'],'NOT DUE')
     def test_sheet_blocks_missing_run(self):
