@@ -1,0 +1,68 @@
+name: Exit Time Comparison Rebuild
+run-name: Exit comparison ${{ inputs.dates }}
+# Recomputes 15:15 and 15:30 exits next to the 15:00 baseline for past sessions.
+# Read-only FYERS candles; writes only the 'Exit Time Comparison' tab. No orders.
+on:
+  workflow_dispatch:
+    inputs:
+      dates:
+        description: Comma-separated session dates (YYYY-MM-DD)
+        required: true
+      expired_budget:
+        description: Max FYERS expired-contract data requests for this run (Standard plan allows 10/day)
+        default: '10'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: nifty-exit-comparison
+  cancel-in-progress: false
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FYERS_ACCESS_TOKEN: ${{ secrets.FYERS_ACCESS_TOKEN }}
+      GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-paper.txt
+      - run: python -m unittest test_exit_time_comparison
+      - name: Check today's FYERS token (renew with get_token.py)
+        run: python fyers_token_check.py
+      - name: Restore candles saved by earlier comparison runs
+        run: |
+          mkdir -p restored
+          gh api "repos/${{ github.repository }}/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired | not) | select(.name | startswith("parallel-exit-comparison-")) | .id' |
+          while read -r id; do
+            gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > "restored/$id.zip" &&
+              unzip -qo "restored/$id.zip" -d "restored/$id" && rm "restored/$id.zip" || echo "Artifact $id unavailable"
+          done
+      - name: Rebuild each session
+        env:
+          DATES: ${{ inputs.dates }}
+          BUDGET: ${{ inputs.expired_budget }}
+        run: |
+          status=0; left="$BUDGET"
+          for day in ${DATES//,/ }; do
+            python -u exit_time_comparison.py --session-date "$day" --restored restored \
+              --expired-budget "$left" --output "exit_comparison_output/$day" 2>&1 | tee "run-$day.log"
+            if [ "${PIPESTATUS[0]}" != 0 ]; then echo "::warning::$day not rebuilt; see log above"; status=1; fi
+            # Expired-data requests spent on one date come out of the shared daily budget.
+            used=$(grep -o 'expired-data requests used [0-9]*' "run-$day.log" | tail -1 | grep -o '[0-9]*$' || true)
+            left=$(( left - ${used:-0} )); [ "$left" -lt 0 ] && left=0
+          done
+          exit $status
+      - name: Preserve candle evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parallel-exit-comparison-rebuild-${{ github.run_id }}
+          path: exit_comparison_output/
+          retention-days: 30
+          if-no-files-found: ignore

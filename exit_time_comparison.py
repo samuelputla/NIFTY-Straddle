@@ -20,6 +20,13 @@ HEADERS = ['Event ID', 'Date', 'Strategy', 'Distance %', 'Expiry Choice', 'Expir
            'Parallel Charges INR', 'Parallel Net P&L', 'Change Net P&L',
            'CE Window High', 'CE Window Low', 'PE Window High', 'PE Window Low',
            'CE Window Minutes', 'PE Window Minutes', 'Status', 'Evidence']
+# The dashboard reads the columns above, so they stay as they are. Every row also
+# carries both later exits side by side with the 15:00 baseline (added 22 Dec 2026).
+LEGACY_HEADERS = list(HEADERS)
+EXIT_TIMES = ('15:15', '15:30')
+EXIT_FIELDS = ('CE Exit', 'PE Exit', 'CE Exit Time IST', 'PE Exit Time IST', 'CE Reason', 'PE Reason',
+               'Charges INR', 'Net P&L', 'Change Net P&L')
+HEADERS = LEGACY_HEADERS + [f'{t} {field}' for t in EXIT_TIMES for field in EXIT_FIELDS]
 EVIDENCE = ('Historical minute-open deadline exits; minute high >= original SL uses threshold paper fill; '
             'first crossing time is candle start, not tick execution; 09:30 <= premium window < deadline; '
             '15:00 baseline preserved; same entry and quantity; no live orders')
@@ -128,12 +135,16 @@ def window_clocks(end):
     return [(start + timedelta(minutes=i)).strftime('%H:%M') for i in range(count)]
 
 
-def replay_leg(leg, bars, end):
+def replay_leg(leg, bars, end, expiry_day=False):
     required = window_clocks(end)
-    clash = sorted((set(required) | {end}) & set(getattr(bars, 'conflicts', ())))
+    # An expiring contract stops trading at 15:30, so there is no 15:30 candle to
+    # open at; its 15:30 exit uses the close of the last (15:29) minute instead.
+    settle = expiry_day and end == '15:30'
+    needed = set(required) if settle else set(required) | {end}
+    clash = sorted(needed & set(getattr(bars, 'conflicts', ())))
     if clash:
         raise ValueError('Conflicting OHLC at duplicate timestamp ' + ', '.join(clash))
-    if (set(required) | {end}) - bars.keys():
+    if needed - bars.keys():
         raise ValueError(f'Incomplete candle coverage through {end}')
     high = max(bars[c][2] for c in required)
     low = min(bars[c][3] for c in required)
@@ -143,33 +154,83 @@ def replay_leg(leg, bars, end):
     for clock in required:
         if clock >= '15:00' and bars[clock][2] >= leg['stop']:
             return leg['stop'], clock + ':00', 'SL threshold paper fill; historical minute high', high, low, len(required)
+    if settle:
+        return bars['15:29'][4], '15:30:00', 'Expiry-day 15:29 minute close paper fill (contract settles 15:30)', high, low, len(required)
     return bars[end][1], end + ':00', 'Deadline historical minute-open paper fill', high, low, len(required)
+
+
+def exit_at(r, fetch, end):
+    expiry_day = r['expiry'] == r['day']
+    exits = [replay_leg(r[s], fetch(r[s]['symbol']), end, expiry_day) for s in ('CE', 'PE')]
+    fees = total_charges(r['CE']['entry'], exits[0][0], r['PE']['entry'], exits[1][0], r['quantity'])
+    net = round(sum(round(r[s]['entry'] - x[0], 2) for s, x in zip(('CE', 'PE'), exits)) * r['quantity'] - fees, 2)
+    return exits, fees, net
 
 
 def compare(scenarios, fetch):
     results = []
     for r in scenarios:
-        exits = [replay_leg(r[s], fetch(r[s]['symbol']), r['deadline']) for s in ('CE', 'PE')]
+        exits, fees, net = exit_at(r, fetch, r['deadline'])
         ce, pe = exits
-        fees = total_charges(r['CE']['entry'], ce[0], r['PE']['entry'], pe[0], r['quantity'])
-        net = round(sum(round(r[s]['entry'] - x[0], 2) for s, x in zip(('CE', 'PE'), exits)) * r['quantity'] - fees, 2)
+        later = []
+        for end in EXIT_TIMES:
+            t_exits, t_fees, t_net = (exits, fees, net) if end == r['deadline'] else exit_at(r, fetch, end)
+            t_ce, t_pe = t_exits
+            later += [t_ce[0], t_pe[0], t_ce[1], t_pe[1], t_ce[2], t_pe[2], t_fees, t_net, round(t_net-r['baseline'], 2)]
         r = {**r, 'parallel': net, 'exits': exits}
         row = [r['id'], r['day'], r['family'], r['distance'], r['choice'], r['expiry'], r['sl'],
                r['deadline'] + ':00', r['CE']['symbol'], r['PE']['symbol'], r['quantity'],
                r['CE']['entry'], r['PE']['entry'], r['CE']['baseline_exit'], r['PE']['baseline_exit'],
                r['baseline'], ce[0], pe[0], ce[1], pe[1], ce[2], pe[2], fees, net,
-               round(net-r['baseline'], 2), ce[3], ce[4], pe[3], pe[4], ce[5], pe[5], 'COMPLETED', EVIDENCE]
+               round(net-r['baseline'], 2), ce[3], ce[4], pe[3], pe[4], ce[5], pe[5], 'COMPLETED', EVIDENCE] + later
         results.append((r, row))
     return [row for _, row in results]
 
 
+def candle_day(body):
+    candles = body.get('candles') or []
+    return datetime.fromtimestamp(candles[0][0], IST).date().isoformat() if candles else None
+
+
 class History:
-    def __init__(self, token, session, output):
+    def __init__(self, token, session, output, restored=None, expired_budget=0):
         import requests
         self.http = requests.Session()
         token = token.strip()
         self.http.headers['Authorization'] = token if ':' in token else 'M2DACFCYUO-100:' + token
+        self.token = token
         self.day, self.output, self.cache = session, output, {}
+        self.restored = Path(restored) if restored else None
+        self.expired_budget, self.expired_used = expired_budget, 0
+
+    def restored_body(self, symbol):
+        """Candles saved by an earlier run's artifact for this same session date."""
+        if not self.restored:
+            return None
+        for path in sorted(self.restored.rglob('history-' + symbol.replace(':', '_') + '.json')):
+            body = json.loads(path.read_text())
+            if body.get('s') == 'ok' and candle_day(body) == self.day:
+                return body
+        return None
+
+    def expired_body(self, symbol):
+        """FYERS expired-contract minute data, limited by a daily request budget."""
+        if self.expired_used >= self.expired_budget:
+            return None
+        self.expired_used += 1
+        from fyers_apiv3 import fyersModel
+        client_id, token = self.token.split(':', 1) if ':' in self.token else ('M2DACFCYUO-100', self.token)
+        fyers = fyersModel.FyersModel(client_id=client_id, token=token, is_async=False, log_path='')
+        body = fyers.fno_historical_data({'symbol': symbol, 'resolution': '1', 'date_format': '1',
+                                          'range_from': self.day, 'range_to': self.day})
+        if body.get('s') != 'ok':
+            return None
+        names = body.get('columns')
+        if names:
+            idx = {name: i for i, name in enumerate(names)}
+            body = {'s': 'ok', 'candles': [[c[idx[k]] for k in ('timestamp', 'open', 'high', 'low', 'close', 'volume')]
+                                           for c in body.get('candles') or []]}
+        return body
 
     def __call__(self, symbol):
         if symbol in self.cache:
@@ -177,6 +238,9 @@ class History:
         path = self.output / ('history-' + symbol.replace(':', '_') + '.json')
         if path.exists():
             body = json.loads(path.read_text())
+        elif (restored := self.restored_body(symbol)) is not None:
+            body = restored
+            path.write_text(json.dumps(body))
         else:
             for delay in (1.2, 5, 15):
                 time.sleep(delay)
@@ -189,8 +253,12 @@ class History:
                 body = response.json()
             except ValueError:
                 raise RuntimeError(f'History HTTP {response.status_code}') from None
-            if body.get('s') != 'ok':
-                raise RuntimeError(f'History failed for {symbol}: code {body.get("code")}')
+            if body.get('s') != 'ok' or not body.get('candles'):
+                expired = self.expired_body(symbol)
+                if expired is None:
+                    raise RuntimeError(f'History failed for {symbol}: code {body.get("code")} '
+                                       f'(expired-data requests used {self.expired_used}/{self.expired_budget})')
+                body = expired
             path.write_text(json.dumps(body))
         self.cache[symbol] = normalize_bars(body['candles'], self.day)
         return self.cache[symbol]
@@ -204,8 +272,14 @@ def upsert(book, title, headers, rows, session):
     except gspread.WorksheetNotFound:
         ws = retry(lambda: book.add_worksheet(title, rows=max(1000, len(rows)+500), cols=len(headers)))
     existing = retry(lambda: ws.get(f'A1:B{ws.row_count}'))
-    if existing and retry(lambda: ws.row_values(1)) != headers:
-        raise ValueError(f'{title}: unexpected schema')
+    current = retry(lambda: ws.row_values(1)) if existing else []
+    if existing and current != headers:
+        if current != headers[:len(current)]:
+            raise ValueError(f'{title}: unexpected schema')
+        # Older tab with fewer columns: add the new headers on the right, keep every row.
+        if ws.col_count < len(headers):
+            retry(lambda: ws.resize(cols=len(headers)))
+        retry(lambda: ws.update(range_name='A1', values=[headers], value_input_option='RAW'))
     old = [i for i, row in enumerate(existing, 1) if len(row)>1 and row[1] == session]
     if old and (len(old) != len(rows) or old != list(range(old[0], old[0]+len(old)))):
         raise ValueError(f'{title}: partial existing date block')
@@ -230,6 +304,9 @@ def main():
     parser.add_argument('--source-json', help='Saved baseline sources for recovery')
     parser.add_argument('--output', default='exit_comparison_output')
     parser.add_argument('--no-publish', action='store_true')
+    parser.add_argument('--restored', help='Folder of earlier comparison artifacts to reuse saved candles from')
+    parser.add_argument('--expired-budget', type=int, default=int(os.getenv('EXPIRED_BUDGET') or 0),
+                        help='Max FYERS expired-contract data requests (Standard plan allows 10/day)')
     args = parser.parse_args()
     session = parsed_day(args.session_date)
     if session < START or session > datetime.now(IST).date():
@@ -259,13 +336,15 @@ def main():
         sheets = dict(zip(names, [x.get('values',[]) for x in retry(lambda: book.values_batch_get(ranges))['valueRanges']]))
     (output/'source.json').write_text(json.dumps(sheets))
     scenarios = source_scenarios(sheets, session.isoformat())
-    logs = compare(scenarios, History(os.environ['FYERS_ACCESS_TOKEN'], session.isoformat(), output))
+    history = History(os.environ['FYERS_ACCESS_TOKEN'], session.isoformat(), output, args.restored, args.expired_budget)
+    logs = compare(scenarios, history)
     (output/'results.json').write_text(json.dumps({'headers':HEADERS,'rows':logs}))
     if not args.no_publish:
         if book is None:
             raise ValueError('Recovery source mode requires --no-publish')
         upsert(book, TITLE, HEADERS, logs, session.isoformat())
-    print(f'Validated {len(logs)} strategy comparisons for {session}')
+    print(f'Validated {len(logs)} strategy comparisons for {session} '
+          f'(expired-data requests used {history.expired_used}/{history.expired_budget})')
 
 
 if __name__ == '__main__':

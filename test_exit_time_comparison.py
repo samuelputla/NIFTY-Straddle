@@ -1,5 +1,5 @@
 import unittest
-from exit_time_comparison import deadline,replay_leg,window_clocks,normalize_bars,compare,History
+from exit_time_comparison import deadline,replay_leg,window_clocks,normalize_bars,compare,History,HEADERS,LEGACY_HEADERS
 
 
 def bars(end):
@@ -79,7 +79,58 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):replay_leg(leg,bars,'15:30')
 
 
+
+class ThreeExitTests(unittest.TestCase):
+    def scenario(self, expiry):
+        leg={'entry':100,'stop':150,'stopped':False,'baseline_exit':90}
+        return {'id':'x','day':'2026-12-08','family':'Fixed Entry','choice':'Current Week','expiry':expiry,'sl':50,
+                'distance':'','quantity':65,'deadline':deadline('2026-12-08',expiry),'baseline':1000,
+                'CE':{**leg,'symbol':'CE'},'PE':{**leg,'symbol':'PE'}}
+
+    def test_headers_keep_dashboard_columns_and_add_both_exits(self):
+        self.assertEqual(HEADERS[:len(LEGACY_HEADERS)], LEGACY_HEADERS)
+        self.assertEqual(len(HEADERS), len(LEGACY_HEADERS)+18)
+        self.assertIn('15:15 Net P&L', HEADERS); self.assertIn('15:30 Net P&L', HEADERS)
+
+    def test_non_expiry_row_has_1515_and_1530_exits(self):
+        b=bars('15:30'); b['15:15'][1]=85; b['15:30'][1]=75
+        row=dict(zip(HEADERS, compare([self.scenario('2026-12-15')], lambda s:b)[0]))
+        self.assertEqual((row['15:15 CE Exit'],row['15:30 CE Exit']),(85,75))
+        self.assertEqual(row['15:30 Net P&L'], row['Parallel Net P&L'])
+        self.assertEqual(row['15:15 Change Net P&L'], round(row['15:15 Net P&L']-1000,2))
+
+    def test_expiry_day_1530_uses_last_minute_close(self):
+        b=bars('15:15')
+        for c in window_clocks('15:30'):
+            b.setdefault(c,[0,80,90,70,80,1])
+        b['15:29']=[0,79,90,70,77,1]
+        row=dict(zip(HEADERS, compare([self.scenario('2026-12-08')], lambda s:b)[0]))
+        self.assertEqual(row['15:30 CE Exit'], 77)
+        self.assertIn('15:29 minute close', row['15:30 CE Reason'])
+        self.assertEqual(row['15:15 Net P&L'], row['Parallel Net P&L'])
+
+    def test_expiry_day_missing_1529_blocks(self):
+        b=bars('15:15')
+        with self.assertRaises(ValueError):
+            replay_leg({'stopped':False,'stop':150},b,'15:30',expiry_day=True)
+
+    def test_restored_candles_only_for_same_session(self):
+        import json, tempfile
+        from datetime import datetime
+        from pathlib import Path
+        from exit_time_comparison import IST
+        with tempfile.TemporaryDirectory() as d:
+            at=int(datetime(2026,12,8,9,30,tzinfo=IST).timestamp())
+            (Path(d)/'a').mkdir(); (Path(d)/'b').mkdir()
+            (Path(d)/'a'/'history-NSE_X.json').write_text(json.dumps({'s':'ok','candles':[[at-86400,1,1,1,1,1]]}))
+            (Path(d)/'b'/'history-NSE_X.json').write_text(json.dumps({'s':'ok','candles':[[at,1,1,1,1,1]]}))
+            h=History('t','2026-12-08',Path(d),restored=d)
+            self.assertEqual(h.restored_body('NSE:X')['candles'][0][0], at)
+            self.assertIsNone(History('t','2026-12-09',Path(d),restored=d).restored_body('NSE:X'))
+
+    def test_no_expired_requests_without_budget(self):
+        from pathlib import Path
+        self.assertIsNone(History('t','2026-12-08',Path('.')).expired_body('NSE:X'))
+
+
 if __name__=='__main__':unittest.main()
-
-
-
