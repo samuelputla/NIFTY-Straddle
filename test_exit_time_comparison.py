@@ -63,7 +63,26 @@ class ComparisonTests(unittest.TestCase):
         clean=normalize_bars([[at,80,90,70,85,1],[at,80,91,70,85,1]],'2026-12-07')
         self.assertNotIn('09:30',clean); self.assertEqual(set(clean.conflicts),{'09:30'})
         leg={'stopped':False,'stop':500,'baseline_exit':80,'baseline_time':'15:00:00'}
-        with self.assertRaisesRegex(ValueError,'Conflicting OHLC at duplicate timestamp 09:30'):replay_leg(leg,clean,'15:30')
+        self.assertEqual(clean.ranges['09:30'],(91,70))
+
+    def test_duplicates_before_three_use_widest_range(self):
+        from datetime import datetime,timedelta
+        from exit_time_comparison import IST
+        start=datetime(2026,12,15,9,30,tzinfo=IST)
+        rows=[[int((start+timedelta(minutes=i)).timestamp()),80,90,70,85,1] for i in range(361)]
+        dup=int(datetime(2026,12,15,11,14,tzinfo=IST).timestamp())
+        rows+=[[dup,81,99,60,85,1]]
+        b=normalize_bars(rows,'2026-12-15')
+        result=replay_leg({'stopped':False,'stop':500},b,'15:30')
+        self.assertEqual(result[0],80); self.assertEqual(result[3:5],(99,60))
+
+    def test_duplicates_from_three_still_block(self):
+        from datetime import datetime,timedelta
+        from exit_time_comparison import IST
+        start=datetime(2026,12,15,9,30,tzinfo=IST)
+        rows=[[int((start+timedelta(minutes=i)).timestamp()),80,90,70,85,1] for i in range(361)]
+        rows+=[[int(datetime(2026,12,15,15,5,tzinfo=IST).timestamp()),81,99,60,85,1]]
+        with self.assertRaisesRegex(ValueError,'15:05'):replay_leg({'stopped':False,'stop':500},normalize_bars(rows,'2026-12-15'),'15:30')
 
     def test_conflicting_duplicate_outside_window_ignored(self):
         from datetime import datetime,timedelta

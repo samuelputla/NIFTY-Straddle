@@ -104,12 +104,16 @@ def source_scenarios(sheets, session):
 
 
 class Bars(dict):
-    """Minute bars keyed HH:MM; `conflicts` holds minutes FYERS returned twice with different OHLC."""
+    """Minute bars keyed HH:MM; `conflicts` holds minutes FYERS returned twice with different OHLC.
+
+    `ranges` keeps, for each conflicting minute, the widest high/low across its duplicates.
+    """
     conflicts = frozenset()
+    ranges = {}
 
 
 def normalize_bars(candles, session):
-    result, conflicts = Bars(), set()
+    result, conflicts, ranges = Bars(), set(), {}
     for row in candles:
         at = datetime.fromtimestamp(row[0], IST)
         if at.date().isoformat() != session:
@@ -118,14 +122,18 @@ def normalize_bars(candles, session):
             raise ValueError('Invalid minute candle')
         clock = at.strftime('%H:%M')
         if clock in conflicts:
+            high, low = ranges[clock]
+            ranges[clock] = (max(high, row[2]), min(low, row[3]))
             continue
         if clock in result and result[clock][:5] != row[:5]:
+            ranges[clock] = (max(result[clock][2], row[2]), min(result[clock][3], row[3]))
             # Unusable minute: dropped here; replay_leg refuses it if the window needs it.
             conflicts.add(clock)
             del result[clock]
             continue
         result[clock] = row
     result.conflicts = frozenset(conflicts)
+    result.ranges = ranges
     return result
 
 
@@ -141,13 +149,18 @@ def replay_leg(leg, bars, end, expiry_day=False):
     # open at; its 15:30 exit uses the close of the last (15:29) minute instead.
     settle = expiry_day and end == '15:30'
     needed = set(required) if settle else set(required) | {end}
-    clash = sorted(needed & set(getattr(bars, 'conflicts', ())))
+    conflicts = needed & set(getattr(bars, 'conflicts', ()))
+    # Exits and post-15:00 stop checks need one clean price per minute. Before 15:00 a
+    # duplicate only feeds the window high/low, so the widest of the duplicates is used.
+    clash = sorted(c for c in conflicts if c >= '15:00')
     if clash:
         raise ValueError('Conflicting OHLC at duplicate timestamp ' + ', '.join(clash))
-    if needed - bars.keys():
+    if needed - bars.keys() - conflicts:
         raise ValueError(f'Incomplete candle coverage through {end}')
-    high = max(bars[c][2] for c in required)
-    low = min(bars[c][3] for c in required)
+    ranges = getattr(bars, 'ranges', {})
+    spans = [ranges[c] if c in conflicts else (bars[c][2], bars[c][3]) for c in required]
+    high = max(h for h, _ in spans)
+    low = min(l for _, l in spans)
     if leg['stopped']:
         return leg['baseline_exit'], str(leg['baseline_time']), 'Baseline SL preserved', high, low, len(required)
     # Original baseline establishes no stop before 15:00; never reopen stopped legs.
@@ -167,6 +180,15 @@ def exit_at(r, fetch, end):
     return exits, fees, net
 
 
+def duplicate_note(r, fetch):
+    notes = []
+    for side in ('CE', 'PE'):
+        early = sorted(c for c in getattr(fetch(r[side]['symbol']), 'conflicts', ()) if '09:30' <= c < '15:00')
+        if early:
+            notes.append(f"{side} duplicate source prices at {', '.join(early)} (widest high/low used; exits unaffected)")
+    return ('; ' + '; '.join(notes)) if notes else ''
+
+
 def compare(scenarios, fetch):
     results = []
     for r in scenarios:
@@ -182,7 +204,8 @@ def compare(scenarios, fetch):
                r['deadline'] + ':00', r['CE']['symbol'], r['PE']['symbol'], r['quantity'],
                r['CE']['entry'], r['PE']['entry'], r['CE']['baseline_exit'], r['PE']['baseline_exit'],
                r['baseline'], ce[0], pe[0], ce[1], pe[1], ce[2], pe[2], fees, net,
-               round(net-r['baseline'], 2), ce[3], ce[4], pe[3], pe[4], ce[5], pe[5], 'COMPLETED', EVIDENCE] + later
+               round(net-r['baseline'], 2), ce[3], ce[4], pe[3], pe[4], ce[5], pe[5], 'COMPLETED',
+               EVIDENCE + duplicate_note(r, fetch)] + later
         results.append((r, row))
     return [row for _, row in results]
 
